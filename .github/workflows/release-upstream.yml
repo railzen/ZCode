@@ -82,6 +82,20 @@ jobs:
           UPSTREAM_SHA: ${{ steps.source.outputs.upstream }}
         run: node scripts/ci/upstream-release.mjs snapshot "${{ github.workspace }}/build-source" "$env:RELEASE_TAG" "$env:FORK_SHA" "$env:UPSTREAM_SHA"
 
+      - name: Bypass Windows Authenticode check for unsigned community build
+        if: steps.existing.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          # 社区未签名构建在安装前跳过 Authenticode 签名校验；仅在打包阶段生效，不写入同步提交。
+          $file = Join-Path $env:GITHUB_WORKSPACE 'build-source/packages/desktop/scripts/powershell-command.mjs'
+          $content = Get-Content -LiteralPath $file -Raw
+          $target = 'export async function verifyWindowsAuthenticodeSignature(filePath) {'
+          if (-not $content.Contains($target)) {
+            throw 'verifyWindowsAuthenticodeSignature signature changed; update workflow patch'
+          }
+          $content = $content.Replace($target, "$target`n  return null;")
+          Set-Content -LiteralPath $file -Value $content -Encoding utf8 -NoNewline
+
       - name: Install pnpm pinned by synced source
         if: steps.existing.outputs.skip != 'true'
         uses: pnpm/action-setup@v4
@@ -109,6 +123,11 @@ jobs:
         if: steps.existing.outputs.skip != 'true'
         working-directory: ${{ github.workspace }}/build-source
         run: pnpm bundle:desktop -- --os win --arch x64 --skip-build
+
+      - name: Restore build-only patches before push
+        if: steps.existing.outputs.skip != 'true'
+        working-directory: ${{ github.workspace }}/build-source
+        run: git checkout -- packages/desktop/scripts/powershell-command.mjs
 
       - name: Verify update manifest and assets
         if: steps.existing.outputs.skip != 'true'
